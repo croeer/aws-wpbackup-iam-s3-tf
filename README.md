@@ -4,12 +4,10 @@ This Terraform module creates an S3 bucket and IAM user with appropriate permiss
 
 ## Features
 
-- Creates an S3 bucket with a user-specified name
+- Creates an S3 bucket with a standardized naming convention: `backup-<wordpress_instance_name>-<environment>-<account_id>`
 - Creates an IAM user with programmatic access only (no console login)
 - Configures IAM policy allowing WordPress Updraft plugin to write to the bucket
 - Enables S3 bucket versioning (configurable)
-- Blocks public access to the bucket
-- Enables server-side encryption (AES256)
 - Outputs IAM credentials for use with WordPress Updraft plugin
 
 ## Usage
@@ -20,8 +18,9 @@ This Terraform module creates an S3 bucket and IAM user with appropriate permiss
 module "wordpress_backup" {
   source = "./aws-wpbackup-iam-s3-tf"
 
-  bucket_name = "backup-mywebsite-prod-123456789012"
-  environment = "prod"
+  wordpress_instance_name = "mywebsite"
+  account_id    = "123456789012"
+  environment   = "prod"
 }
 ```
 
@@ -31,7 +30,8 @@ module "wordpress_backup" {
 module "wordpress_backup" {
   source = "./aws-wpbackup-iam-s3-tf"
 
-  bucket_name      = "backup-mywebsite-prod-123456789012"
+  wordpress_instance_name    = "mywebsite"
+  account_id       = "123456789012"
   environment      = "prod"
   enable_versioning = true
 
@@ -39,6 +39,33 @@ module "wordpress_backup" {
     Project     = "WordPress"
     ManagedBy   = "Terraform"
     CostCenter  = "Engineering"
+  }
+}
+```
+
+### Terragrunt Example
+
+Since you're using Terragrunt, you can pass the environment from your locals:
+
+```hcl
+# terragrunt.hcl
+locals {
+  environment = "prod"
+}
+
+terraform {
+  source = "../../modules/aws-wpbackup-iam-s3-tf"
+}
+
+inputs = {
+  wordpress_instance_name    = "mywebsite"
+  account_id       = "123456789012"
+  environment      = local.environment  # Pass from Terragrunt locals
+  enable_versioning = true
+
+  tags = {
+    Environment = local.environment
+    ManagedBy   = "Terragrunt"
   }
 }
 ```
@@ -60,47 +87,46 @@ terraform output bucket_name
 
 ## Requirements
 
-| Name | Version |
-|------|---------|
-| terraform | >= 1.0 |
-| aws | ~> 5.0 |
+| Name      | Version |
+| --------- | ------- |
+| terraform | >= 1.0  |
+| aws       | ~> 5.0  |
 
 ## Providers
 
 | Name | Version |
-|------|---------|
-| aws | ~> 5.0 |
+| ---- | ------- |
+| aws  | ~> 5.0  |
 
 ## Resources Created
 
 - `aws_s3_bucket.backup` - S3 bucket for storing backups
 - `aws_s3_bucket_versioning.backup` - Versioning configuration
-- `aws_s3_bucket_public_access_block.backup` - Public access block
-- `aws_s3_bucket_server_side_encryption_configuration.backup` - Encryption configuration
 - `aws_iam_user.backup` - IAM user for programmatic access
 - `aws_iam_access_key.backup` - Access key for the IAM user
 - `aws_iam_user_policy.backup` - Policy allowing S3 operations on the bucket
 
 ## Inputs
 
-| Name | Description | Type | Default | Required |
-|------|-------------|------|---------|:--------:|
-| bucket_name | Name of the S3 bucket for backups (must be globally unique). Must be a valid S3 bucket name. | `string` | n/a | yes |
-| environment | Environment name (e.g., dev, staging, prod) - used for tagging and resource naming. Must contain only lowercase letters, numbers, and hyphens. | `string` | `"prod"` | no |
-| enable_versioning | Enable versioning on the S3 bucket | `bool` | `true` | no |
-| tags | A map of tags to assign to the resources | `map(string)` | `{}` | no |
+| Name                    | Description                                                                                                                                                                          | Type          | Default | Required |
+| ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------- | ------- | :------: |
+| wordpress_instance_name | Name of the homepage/website (used in bucket and resource naming). Must contain only lowercase letters, numbers, and hyphens.                                                        | `string`      | n/a     |   yes    |
+| account_id              | AWS account ID (12 digits). Used in bucket naming.                                                                                                                                   | `string`      | n/a     |   yes    |
+| environment             | Environment name (e.g., dev, staging, prod) - used for tagging and resource naming. Can be passed from Terragrunt locals. Must contain only lowercase letters, numbers, and hyphens. | `string`      | n/a     |   yes    |
+| enable_versioning       | Enable versioning on the S3 bucket                                                                                                                                                   | `bool`        | `true`  |    no    |
+| tags                    | A map of tags to assign to the resources                                                                                                                                             | `map(string)` | `{}`    |    no    |
 
 ## Outputs
 
-| Name | Description |
-|------|-------------|
-| bucket_name | Name of the S3 bucket created for backups |
-| bucket_arn | ARN of the S3 bucket |
-| iam_user_name | Name of the IAM user created for backups |
-| iam_user_arn | ARN of the IAM user |
-| access_key_id | AWS Access Key ID for the IAM user (use with WordPress Updraft plugin) - **Sensitive** |
+| Name              | Description                                                                                |
+| ----------------- | ------------------------------------------------------------------------------------------ |
+| bucket_name       | Name of the S3 bucket created for backups                                                  |
+| bucket_arn        | ARN of the S3 bucket                                                                       |
+| iam_user_name     | Name of the IAM user created for backups                                                   |
+| iam_user_arn      | ARN of the IAM user                                                                        |
+| access_key_id     | AWS Access Key ID for the IAM user (use with WordPress Updraft plugin) - **Sensitive**     |
 | secret_access_key | AWS Secret Access Key for the IAM user (use with WordPress Updraft plugin) - **Sensitive** |
-| s3_region | AWS region where the S3 bucket is located |
+| s3_region         | AWS region where the S3 bucket is located                                                  |
 
 ## WordPress Updraft Plus Configuration
 
@@ -133,35 +159,50 @@ echo "Region: $REGION"
 The IAM user created by this module has the following permissions:
 
 - `s3:PutObject` - Upload backup files
+- `s3:PutObjectAcl` - Set ACL on uploaded objects
+- `s3:PutObjectVersionAcl` - Set ACL on object versions
 - `s3:GetObject` - Download/retrieve backup files
+- `s3:GetObjectAcl` - Get ACL of objects
+- `s3:GetObjectVersion` - Get object versions
+- `s3:GetObjectVersionAcl` - Get ACL of object versions
 - `s3:DeleteObject` - Delete backup files
-- `s3:ListBucket` - List objects in the bucket
+- `s3:DeleteObjectVersion` - Delete object versions
+- `s3:AbortMultipartUpload` - Abort multipart uploads
 
 These permissions are scoped **only** to the specific S3 bucket created by this module, following the principle of least privilege.
 
 ## Security Features
 
 - **No Console Access**: The IAM user cannot log into the AWS Console
-- **Public Access Blocked**: The S3 bucket blocks all public access
-- **Server-Side Encryption**: All objects are encrypted at rest using AES256
 - **Versioning**: Optional versioning to protect against accidental deletion
 - **Least Privilege**: IAM policy grants only the minimum permissions needed
+- **Force Destroy**: Bucket can be destroyed even if it contains objects (configurable)
 
-## Bucket Naming
+## Bucket Naming Convention
 
-The S3 bucket name is specified directly via the `bucket_name` variable. The bucket name must:
-- Be globally unique across all AWS accounts
-- Follow S3 bucket naming rules (lowercase letters, numbers, dots, and hyphens)
-- Be between 3 and 63 characters long
+The S3 bucket follows this naming pattern:
+
+```
+backup-<wordpress_instance_name>-<environment>-<account_id>
+```
+
+Example:
+
+- Homepage: `mywebsite`
+- Environment: `prod`
+- Account ID: `123456789012`
+- Result: `backup-mywebsite-prod-123456789012`
 
 The IAM user name is automatically derived from the bucket name with a `-user` suffix (e.g., `backup-mywebsite-prod-123456789012-user`).
 
 ## Notes
 
+- The bucket name is automatically constructed from `wordpress_instance_name`, `environment`, and `account_id`
 - The bucket name must be globally unique across all AWS accounts
 - IAM user and policy names are derived from the bucket name
 - All resource names use lowercase with hyphens for consistency
 - Sensitive outputs (credentials) are marked as sensitive in Terraform
+- The `environment` variable is required (no default) - you can pass it from Terragrunt locals
 
 ## License
 

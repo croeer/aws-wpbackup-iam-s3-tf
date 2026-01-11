@@ -1,12 +1,17 @@
+# Construct bucket name from wordpress_instance_name, environment, and account_id
+locals {
+  bucket_name = "backup-${var.wordpress_instance_name}-${var.environment}-${var.account_id}"
+}
+
 # Create S3 bucket for WordPress backups
 resource "aws_s3_bucket" "backup" {
-  bucket        = var.bucket_name
+  bucket        = local.bucket_name
   force_destroy = true
 
   tags = merge(
     var.tags,
     {
-      Name        = var.bucket_name
+      Name        = local.bucket_name
       Environment = var.environment
       Purpose     = "WordPress Updraft Backups"
     }
@@ -24,13 +29,13 @@ resource "aws_s3_bucket_versioning" "backup" {
 
 # IAM user for WordPress Updraft plugin
 resource "aws_iam_user" "backup" {
-  name = "${var.bucket_name}-user"
+  name = "backup-${var.wordpress_instance_name}-${var.environment}-user"
   path = "/"
 
   tags = merge(
     var.tags,
     {
-      Name        = "${var.bucket_name}-user"
+      Name        = "backup-${var.wordpress_instance_name}-${var.environment}-user"
       Environment = var.environment
       Purpose     = "WordPress Updraft Backups"
     }
@@ -45,12 +50,22 @@ resource "aws_iam_access_key" "backup" {
 # IAM policy for WordPress Updraft plugin
 # Allows write operations to the specific backup bucket
 resource "aws_iam_user_policy" "backup" {
-  name = "${var.bucket_name}-policy"
+  name = "backup-${var.wordpress_instance_name}-${var.environment}-policy"
   user = aws_iam_user.backup.name
 
   policy = jsonencode({
     Version = "2012-10-17"
     Statement = [
+      {
+        Effect = "Allow"
+        Action = [
+          "s3:ListBucket",
+          "s3:GetBucketLocation",
+          "s3:ListBucketMultipartUploads"
+        ]
+        Resource  = aws_s3_bucket.backup.arn
+        Condition = {}
+      },
       {
         Effect = "Allow"
         Action = [
@@ -65,10 +80,14 @@ resource "aws_iam_user_policy" "backup" {
           "s3:PutObjectAcl",
           "s3:PutObjectVersionAcl"
         ]
-        Resource = [
-          aws_s3_bucket.backup.arn,
-          "${aws_s3_bucket.backup.arn}/*"
-        ]
+        Resource  = "${aws_s3_bucket.backup.arn}/*"
+        Condition = {}
+      },
+      {
+        Effect    = "Allow"
+        Action    = "s3:ListAllMyBuckets"
+        Resource  = "*"
+        Condition = {}
       }
     ]
   })
