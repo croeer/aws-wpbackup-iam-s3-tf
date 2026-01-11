@@ -110,7 +110,7 @@ terraform output bucket_name
 
 | Name                    | Description                                                                                                                                                                          | Type          | Default | Required |
 | ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------- | ------- | :------: |
-| wordpress_instance_name | Name of the homepage/website (used in bucket and resource naming). Must contain only lowercase letters, numbers, and hyphens.                                                        | `string`      | n/a     |   yes    |
+| wordpress_instance_name | Name of the WordPress instance (used in bucket and resource naming). Must contain only lowercase letters, numbers, and hyphens.                                                      | `string`      | n/a     |   yes    |
 | account_id              | AWS account ID (12 digits). Used in bucket naming.                                                                                                                                   | `string`      | n/a     |   yes    |
 | environment             | Environment name (e.g., dev, staging, prod) - used for tagging and resource naming. Can be passed from Terragrunt locals. Must contain only lowercase letters, numbers, and hyphens. | `string`      | n/a     |   yes    |
 | enable_versioning       | Enable versioning on the S3 bucket                                                                                                                                                   | `bool`        | `true`  |    no    |
@@ -156,7 +156,21 @@ echo "Region: $REGION"
 
 ## IAM Permissions
 
-The IAM user created by this module has the following permissions:
+The IAM policy consists of three statements:
+
+### Statement 1: Bucket-Level Operations
+
+These permissions apply to the bucket itself:
+
+- `s3:ListBucket` - List objects in the bucket
+- `s3:GetBucketLocation` - Get the bucket's region
+- `s3:ListBucketMultipartUploads` - List in-progress multipart uploads
+
+**Resource**: `arn:aws:s3:::backup-<wordpress_instance_name>-<environment>-<account_id>`
+
+### Statement 2: Object-Level Operations
+
+These permissions apply to objects within the bucket:
 
 - `s3:PutObject` - Upload backup files
 - `s3:PutObjectAcl` - Set ACL on uploaded objects
@@ -169,7 +183,15 @@ The IAM user created by this module has the following permissions:
 - `s3:DeleteObjectVersion` - Delete object versions
 - `s3:AbortMultipartUpload` - Abort multipart uploads
 
-These permissions are scoped **only** to the specific S3 bucket created by this module, following the principle of least privilege.
+**Resource**: `arn:aws:s3:::backup-<wordpress_instance_name>-<environment>-<account_id>/*`
+
+### Statement 3: List All Buckets
+
+- `s3:ListAllMyBuckets` - List all buckets (required by some S3 clients)
+
+**Resource**: `*`
+
+The bucket-level and object-level permissions are scoped **only** to the specific S3 bucket created by this module, following the principle of least privilege.
 
 ## Security Features
 
@@ -188,21 +210,25 @@ backup-<wordpress_instance_name>-<environment>-<account_id>
 
 Example:
 
-- Homepage: `mywebsite`
+- WordPress Instance: `mywebsite`
 - Environment: `prod`
 - Account ID: `123456789012`
 - Result: `backup-mywebsite-prod-123456789012`
 
-The IAM user name is automatically derived from the bucket name with a `-user` suffix (e.g., `backup-mywebsite-prod-123456789012-user`).
+The IAM user and policy names follow these patterns:
+
+- **IAM User**: `backup-<wordpress_instance_name>-<environment>-user` (e.g., `backup-mywebsite-prod-user`)
+- **IAM Policy**: `backup-<wordpress_instance_name>-<environment>-policy` (e.g., `backup-mywebsite-prod-policy`)
 
 ## Notes
 
 - The bucket name is automatically constructed from `wordpress_instance_name`, `environment`, and `account_id`
 - The bucket name must be globally unique across all AWS accounts
-- IAM user and policy names are derived from the bucket name
+- IAM user and policy names are constructed from `wordpress_instance_name` and `environment` (not from the bucket name)
 - All resource names use lowercase with hyphens for consistency
 - Sensitive outputs (credentials) are marked as sensitive in Terraform
 - The `environment` variable is required (no default) - you can pass it from Terragrunt locals
+- The bucket has `force_destroy = true` enabled, allowing it to be destroyed even if it contains objects
 
 ## License
 
